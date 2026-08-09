@@ -7,6 +7,97 @@ import 'package:gpth_neo/gpth_lib_exports.dart';
 class ExtractDateService with LoggerMixin {
   const ExtractDateService();
 
+  /// Resolves a JSON-derived [candidate] date against a filename-guessed
+  /// date for [file], applying [conflictResolution] when both are
+  /// individually plausible but disagree.
+  ///
+  /// Returns `date: null` when [candidate] is implausible and no usable
+  /// filename guess exists — the caller should treat this as "no date
+  /// found from JSON" and let the extractor loop fall through to the next
+  /// source (EXIF, jsonTryHard, folderYear) instead of accepting a known-bad
+  /// value.
+  Future<
+    ({
+      DateTime? date,
+      DateTimeExtractionMethod? method,
+      DateAccuracy? accuracyOverride,
+    })
+  >
+  _resolveJsonDate({
+    required final DateTime candidate,
+    required final File file,
+    required final DateConflictResolution conflictResolution,
+  }) async {
+    final DateTime candidateUtc = candidate.toUtc();
+
+    if (isImplausibleDate(candidateUtc)) {
+      final DateTime? guessed = await guessExtractor(file);
+      if (guessed != null && !isImplausibleDate(guessed.toUtc())) {
+        logWarning(
+          '[Step 4/8] JSON date for ${file.path} was implausible '
+          '($candidate); using filename-derived date instead ($guessed)',
+          forcePrint: true,
+        );
+        return (
+          date: guessed,
+          method: DateTimeExtractionMethod.guess,
+          accuracyOverride: null,
+        );
+      }
+      // Implausible JSON date with no usable filename guess: reject this
+      // candidate entirely and let the extractor loop try the next source.
+      return (date: null, method: null, accuracyOverride: null);
+    }
+
+    final DateTime? guessed = await guessExtractor(file);
+    if (guessed == null || isImplausibleDate(guessed.toUtc())) {
+      return (date: candidate, method: null, accuracyOverride: null);
+    }
+
+    final DateDisagreement? disagreement = checkDateAgreement(
+      candidateUtc,
+      guessed.toUtc(),
+    );
+    if (disagreement == null) {
+      return (date: candidate, method: null, accuracyOverride: null);
+    }
+
+    switch (conflictResolution) {
+      case DateConflictResolution.json:
+        logWarning(
+          '[Step 4/8] JSON date for ${file.path} ($candidate) disagrees '
+          'with filename-derived date ($guessed); keeping JSON date but '
+          'downgrading confidence.',
+          forcePrint: true,
+        );
+        return (
+          date: candidate,
+          method: null,
+          accuracyOverride: DateAccuracy.suspect,
+        );
+      case DateConflictResolution.filename:
+        logWarning(
+          '[Step 4/8] JSON date for ${file.path} ($candidate) disagrees '
+          'with filename-derived date ($guessed); using filename date '
+          'instead (--date-conflict-resolution=filename).',
+          forcePrint: true,
+        );
+        return (
+          date: guessed,
+          method: DateTimeExtractionMethod.guess,
+          accuracyOverride: null,
+        );
+      case DateConflictResolution.warnOnly:
+        logWarning(
+          '[Step 4/8] JSON date for ${file.path} ($candidate) disagrees '
+          'with filename-derived date ($guessed); keeping JSON date '
+          '(warn-only mode).',
+          forcePrint: true,
+        );
+        return (date: candidate, method: null, accuracyOverride: null);
+    }
+  }
+
   /// Executes the full Step 4 business logic (moved from the wrapper's execute).
   /// Preserves original behavior, logging, progress bar, stats and outputs.
   Future<ExtractDateSummary> extractDates(
@@ -91,6 +182,7 @@ class ExtractDateService with LoggerMixin {
         DateTime? foundDate;
         DateTimeExtractionMethod methodUsed = DateTimeExtractionMethod.none;
         DMSCoordinates? foundGps;
+        DateAccuracy? accuracyOverride;
 
         // Iterate extractors in priority order
         for (
@@ -117,8 +209,16 @@ class ExtractDateService with LoggerMixin {
                 tryhard: tryhard,
               );
               if (result.date != null) {
-                foundDate = result.date;
-                methodUsed = method;
+                final resolved = await _resolveJsonDate(
+                  candidate: result.date!,
+                  file: media.primaryFile.asFile(),
+                  conflictResolution: context.config.dateConflictResolution,
+                );
+                if (resolved.date != null) {
+                  foundDate = resolved.date;
+                  methodUsed = resolved.method ?? method;
+                  accuracyOverride = resolved.accuracyOverride;
+                }
               }
               // Always capture GPS from JSON if present, even if date was
               // already found by a previous extractor.
@@ -133,8 +233,16 @@ class ExtractDateService with LoggerMixin {
                   tryhard: tryhard,
                 );
                 if (r2.date != null) {
-                  foundDate = r2.date;
-                  methodUsed = method;
+                  final resolved = await _resolveJsonDate(
+                    candidate: r2.date!,
+                    file: fe.asFile(),
+                    conflictResolution: context.config.dateConflictResolution,
+                  );
+                  if (resolved.date != null) {
+                    foundDate = resolved.date;
+                    methodUsed = resolved.method ?? method;
+                    accuracyOverride = resolved.accuracyOverride;
+                  }
                 }
                 if (r2.gps != null && foundGps == null) foundGps = r2.gps;
                 if (foundDate != null) break;
@@ -172,9 +280,11 @@ class ExtractDateService with LoggerMixin {
         }
 
         // Build updated entity with entity-level date/accuracy/method/gps
-        final DateAccuracy acc = accuracyFor(
-          foundDate != null ? methodUsed : DateTimeExtractionMethod.none,
-        );
+        final DateAccuracy acc =
+            accuracyOverride ??
+            accuracyFor(
+              foundDate != null ? methodUsed : DateTimeExtractionMethod.none,
+            );
         MediaEntity updated = media.withDate(
           dateTaken: foundDate ?? media.dateTaken,
           dateAccuracy: acc,

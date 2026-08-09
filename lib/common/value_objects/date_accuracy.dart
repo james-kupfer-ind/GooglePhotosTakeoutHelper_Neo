@@ -15,6 +15,7 @@ class DateAccuracy {
       2 => good,
       3 => fair,
       4 => poor,
+      5 => suspect,
       _ when accuracyValue >= 999 => unknown,
       _ => DateAccuracy(accuracyValue),
     };
@@ -31,6 +32,13 @@ class DateAccuracy {
 
   /// Poor accuracy - guessed or estimated
   static const DateAccuracy poor = DateAccuracy(4);
+
+  /// Suspect accuracy - a normally-reliable source (e.g. JSON) produced a
+  /// plausible date that disagrees with a corroborating source (e.g. a
+  /// filename-guessed date) by more than a day. The value is kept, but
+  /// downgraded so downstream comparisons (e.g. duplicate merging) can
+  /// deprioritize it against a corroborated source.
+  static const DateAccuracy suspect = DateAccuracy(5);
 
   /// Unknown accuracy - no date information available
   static const DateAccuracy unknown = DateAccuracy(999);
@@ -59,6 +67,7 @@ class DateAccuracy {
     2 => 'Good (from EXIF/JSON)',
     3 => 'Fair (from filename)',
     4 => 'Poor (estimated)',
+    5 => 'Suspect (disagrees with a corroborating source)',
     >= 999 => 'Unknown (no date info)',
     _ => 'Custom (accuracy: $value)',
   };

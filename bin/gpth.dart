@@ -552,6 +552,20 @@ ArgParser _createArgumentParser() => ArgParser()
     defaultsTo: 'standard',
   )
   ..addOption(
+    'date-conflict-resolution',
+    help:
+        'What to do when a JSON-derived date and a filename-guessed date '
+        'both look plausible but disagree by more than a day',
+    allowed: ['json', 'filename', 'warn-only'],
+    allowedHelp: {
+      'json':
+          'Keep the JSON date, downgrade its confidence, and log a warning - Default',
+      'filename': 'Use the filename-derived date instead, and log a warning',
+      'warn-only': 'Keep the JSON date at full confidence, only log a warning',
+    },
+    defaultsTo: 'json',
+  )
+  ..addOption(
     'transform-pixel-mp',
     help: 'Transform Pixel .MP/.MV to selected format',
     allowed: ['mp4', 'jpg', 'still'],
@@ -838,6 +852,12 @@ Future<ProcessingConfig> _buildConfigFromArgs(final ArgResults res) async {
     // Use command line arguments or defaults
     final fixExtensionsArg = res['fix-extensions'] ?? 'standard';
     extensionFixingMode = ExtensionFixingMode.fromString(fixExtensionsArg);
+
+    final dateConflictResolutionArg =
+        res['date-conflict-resolution'] as String? ?? 'json';
+    configBuilder.dateConflictResolution = DateConflictResolution.fromString(
+      dateConflictResolutionArg,
+    );
 
     // Apply remaining configuration options from command line
     if (!res['write-exif']) configBuilder.exifWriting = false;

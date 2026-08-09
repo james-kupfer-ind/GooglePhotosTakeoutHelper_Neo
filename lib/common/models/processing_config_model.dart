@@ -26,6 +26,35 @@ enum ExtensionFixingMode {
       );
 }
 
+/// How to resolve a JSON-derived date that disagrees with a plausible
+/// filename-guessed date (both individually plausible, but differing by
+/// more than a day). Does not apply when the JSON date is itself
+/// implausible (sentinel/epoch/future) — that case always falls back to
+/// the filename guess regardless of this setting.
+enum DateConflictResolution {
+  /// Keep the JSON date, downgrade its confidence to [DateAccuracy.suspect],
+  /// and log a warning. Default — matches pre-existing behavior's output
+  /// value, only adds visibility.
+  json('json'),
+
+  /// Use the filename-derived date instead, and log a warning noting the
+  /// override.
+  filename('filename'),
+
+  /// Keep the JSON date at full confidence, only log a warning.
+  warnOnly('warn-only');
+
+  const DateConflictResolution(this.value);
+  final String value;
+
+  static DateConflictResolution fromString(final String value) =>
+      DateConflictResolution.values.firstWhere(
+        (final mode) => mode.value == value.trim().toLowerCase(),
+        orElse: () =>
+            throw ArgumentError('Invalid date conflict resolution: $value'),
+      );
+}
+
 /// Output format for Pixel motion photo transformation.
 enum PixelMpTransformFormat {
   mp4('mp4'),
@@ -56,6 +85,7 @@ class ProcessingConfig {
     this.writeExif = true,
     this.skipExtras = false,
     this.guessFromName = true,
+    this.dateConflictResolution = DateConflictResolution.json,
     this.extensionFixing = ExtensionFixingMode.standard,
     this.transformPixelMp = false,
     this.pixelMpTransformFormat = PixelMpTransformFormat.mp4,
@@ -91,6 +121,7 @@ class ProcessingConfig {
   final bool writeExif;
   final bool skipExtras;
   final bool guessFromName;
+  final DateConflictResolution dateConflictResolution;
   final ExtensionFixingMode extensionFixing;
   final bool transformPixelMp;
   final PixelMpTransformFormat pixelMpTransformFormat;
@@ -173,6 +204,7 @@ class ProcessingConfig {
     final bool? writeExif,
     final bool? skipExtras,
     final bool? guessFromName,
+    final DateConflictResolution? dateConflictResolution,
     final ExtensionFixingMode? extensionFixing,
     final bool? transformPixelMp,
     final PixelMpTransformFormat? pixelMpTransformFormat,
@@ -197,6 +229,8 @@ class ProcessingConfig {
     writeExif: writeExif ?? this.writeExif,
     skipExtras: skipExtras ?? this.skipExtras,
     guessFromName: guessFromName ?? this.guessFromName,
+    dateConflictResolution:
+        dateConflictResolution ?? this.dateConflictResolution,
     extensionFixing: extensionFixing ?? this.extensionFixing,
     transformPixelMp: transformPixelMp ?? this.transformPixelMp,
     pixelMpTransformFormat:
@@ -242,6 +276,7 @@ class ProcessingConfigBuilder {
   bool _writeExif = true;
   bool _skipExtras = false;
   bool _guessFromName = true;
+  DateConflictResolution _dateConflictResolution = DateConflictResolution.json;
   ExtensionFixingMode _extensionFixing = ExtensionFixingMode.standard;
   bool _transformPixelMp = false;
   PixelMpTransformFormat _pixelMpTransformFormat = PixelMpTransformFormat.mp4;
@@ -282,6 +317,12 @@ class ProcessingConfigBuilder {
   /// Enable/disable guessing dates from filenames
   set guessFromName(final bool enable) {
     _guessFromName = enable;
+  }
+
+  /// Set how to resolve a JSON-vs-filename date disagreement (both dates
+  /// individually plausible, but differing by more than a day).
+  set dateConflictResolution(final DateConflictResolution mode) {
+    _dateConflictResolution = mode;
   }
 
   /// Configure extension fixing options
@@ -391,6 +432,7 @@ class ProcessingConfigBuilder {
       writeExif: _writeExif,
       skipExtras: _skipExtras,
       guessFromName: _guessFromName,
+      dateConflictResolution: _dateConflictResolution,
       extensionFixing: _extensionFixing,
       transformPixelMp: _transformPixelMp,
       pixelMpTransformFormat: _pixelMpTransformFormat,
