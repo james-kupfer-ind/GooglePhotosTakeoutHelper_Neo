@@ -46,6 +46,7 @@ export 'common/services/json_metadata_services/json_metadata_matcher_service.dar
 // modules from common/services/media_services
 export 'common/services/media_services/album_relationship_service.dart';
 export 'common/services/media_services/content_grouping_service.dart';
+export 'common/services/media_services/date_plausibility_service.dart';
 export 'common/services/media_services/date_time_extraction_method.dart';
 export 'common/services/media_services/edited_version_detector_service.dart';
 export 'common/services/media_services/live_photo_creator_service.dart';

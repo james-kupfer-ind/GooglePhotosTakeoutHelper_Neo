@@ -112,9 +112,14 @@ class WriteExifProcessingService with LoggerMixin {
                 'Image DateTime',
               ]) {
                 final dynamic value = tags[key]?.printable;
-                if (value != null && value.toString().trim().isNotEmpty) {
-                  return true;
-                }
+                if (value == null) continue;
+                final String raw = value.toString().trim();
+                if (raw.isEmpty) continue;
+                // A tag being present isn't enough — a corrupted sentinel
+                // value (e.g. "4501:01:01 00:00:00") must not block a
+                // known-good JSON-derived date from being written.
+                if (isImplausibleDateString(raw)) continue;
+                return true;
               }
             }
           }
@@ -132,9 +137,11 @@ class WriteExifProcessingService with LoggerMixin {
             'DateTime',
           ]) {
             final dynamic value = tags[key];
-            if (value != null && value.toString().trim().isNotEmpty) {
-              return true;
-            }
+            if (value == null) continue;
+            final String raw = value.toString().trim();
+            if (raw.isEmpty) continue;
+            if (isImplausibleDateString(raw)) continue;
+            return true;
           }
         } catch (_) {
           // Ignore read failures here and allow normal write behavior.

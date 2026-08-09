@@ -561,28 +561,11 @@ class ExifDateExtractor with LoggerMixin {
 
   /// Returns true if the datetime is a known invalid/sentinel value to skip.
   /// Compare in UTC to avoid local/UTC mismatches.
-  bool _isInvalidOrSentinel(final DateTime dtUtc) {
-    // ExifTool sentinel for pre-1970
-    final DateTime sentinelUtc = DateTime.parse('2036-01-01T23:59:59Z');
-    if (dtUtc.isAtSameMomentAs(sentinelUtc)) return true;
-
-    // Discard weird lower bounds (paranoid guards)
-    if (dtUtc.year < 1901) return true;
-
-    // Some devices placeholder (HFS epoch)
-    if (dtUtc.year == 1904 && dtUtc.month == 1 && dtUtc.day == 1) return true;
-
-    // Exact Unix epoch start is often a placeholder when info is missing.
-    if (dtUtc.year == 1970 &&
-        dtUtc.month == 1 &&
-        dtUtc.day == 1 &&
-        dtUtc.hour == 0 &&
-        dtUtc.minute == 0 &&
-        dtUtc.second == 0) {
-      return true;
-    }
-    return false;
-  }
+  ///
+  /// Delegates to the shared [isImplausibleDate] so this check stays in
+  /// sync with the same bounds used by Step 7's existing-date gate and
+  /// Step 4's JSON-vs-filename cross-check.
+  bool _isInvalidOrSentinel(final DateTime dtUtc) => isImplausibleDate(dtUtc);
 
   /// Parse a wide range of ExifTool datetime formats into a DateTime.
   /// - Preserves timezone if present (Z or ±HH, ±HHMM, ±HH:MM).
@@ -594,17 +577,9 @@ class ExifDateExtractor with LoggerMixin {
   }) {
     if (raw.isEmpty) return null;
 
-    // Quick invalid guards (common bogus values)
-    final String low = raw.toLowerCase();
-    if (low.startsWith('0000:00:00') ||
-        low.startsWith('0000-00-00') ||
-        low.startsWith('0000/00/00') ||
-        low.startsWith('0001') ||
-        low.startsWith('1899') ||
-        low.startsWith('1900-01-01') ||
-        low.startsWith('1900:01:01')) {
-      return null;
-    }
+    // Quick invalid guards (common bogus values), delegated to the shared
+    // plausibility check so this stays in sync with Step 7/Step 4's checks.
+    if (isImplausibleDateString(raw)) return null;
 
     // Normalize whitespace
     final String s = raw.trim();
