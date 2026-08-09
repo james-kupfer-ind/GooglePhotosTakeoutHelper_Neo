@@ -32,7 +32,6 @@ class ExifToolService with LoggerMixin {
 
   // Generous timeouts to avoid indefinite hangs while still tolerating heavy load.
   final Duration _singleWriteTimeout = const Duration(minutes: 4);
-  final Duration _batchWriteTimeout = const Duration(minutes: 10);
   final Duration _readTimeout = const Duration(minutes: 1);
 
   /// Find ExifTool in PATH, near the binary/script, or in common locations.
@@ -530,87 +529,41 @@ class ExifToolService with LoggerMixin {
     }
   }
 
-  /// Batch write: multiple files in a single exiftool invocation (classic argv).
+  /// Batch write: applies each file's tags via its own isolated ExifTool
+  /// round-trip (reusing the persistent stay-open process when available,
+  /// so this does not spawn a new process per file).
+  ///
+  /// This used to combine every file in the batch into a single ExifTool
+  /// command (`-TAG=val1 file1 -TAG=val2 file2 ...`). That is unsafe:
+  /// ExifTool does not scope a repeated tag assignment to the file that
+  /// precedes it — it applies the *last* value of each named tag to every
+  /// file processed in the command. Confirmed empirically (two files given
+  /// different `-DateTimeOriginal` values in one invocation both ended up
+  /// with the second file's value). Looping keeps each file's write fully
+  /// isolated while still avoiding new-process-spawn overhead whenever the
+  /// persistent stay-open process is active.
   Future<void> writeExifDataBatch(
     final List<MapEntry<File, Map<String, dynamic>>> batch,
   ) async {
-    if (batch.isEmpty) return;
-    final args = <String>[];
-    args.addAll(commonWriteArgs());
-
     for (final fileAndTags in batch) {
-      final file = fileAndTags.key;
-      final tags = fileAndTags.value;
-      if (tags.isEmpty) continue;
-
-      for (final e in tags.entries) {
-        args.add('-${e.key}=${e.value}');
-      }
-      args.add(_normalizePathForExifTool(file.absolute.path));
-    }
-
-    final output = await _executeViaStayOpen(args, timeout: _batchWriteTimeout);
-    if (output.contains('error') ||
-        output.contains('Error') ||
-        output.contains("weren't updated due to errors")) {
-      throw Exception(
-        '[ExifToolService] ExifTool batch-mode failed to write metadata to some file in the batch: $output',
-      );
+      if (fileAndTags.value.isEmpty) continue;
+      await writeExifDataSingle(fileAndTags.key, fileAndTags.value);
     }
   }
 
-  /// Batch write using an argfile (-@ file) to avoid command-line limits.
+  /// Batch write, argfile-flavored entry point.
   ///
-  /// When the stay-open IPC process is active the args are sent directly
-  /// over stdin — no temp file is needed and there are no command-line length
-  /// limits.  The argfile path falls back to a temp file only for one-shot
-  /// invocations (e.g. when [startPersistentProcess] was not called).
+  /// Delegates to [writeExifDataBatch], which now issues one isolated
+  /// round-trip per file regardless of whether the persistent stay-open
+  /// process is active — see that method for why combining files into one
+  /// command is unsafe. The previous temp-argfile path existed solely to
+  /// dodge command-line length limits for one giant combined command;
+  /// since each file is now written independently with just its own small
+  /// handful of tags, no single command can approach that limit, so the
+  /// temp-file mechanism is no longer needed.
   Future<void> writeExifDataBatchViaArgFile(
     final List<MapEntry<File, Map<String, dynamic>>> batch,
-  ) async {
-    if (batch.isEmpty) return;
-
-    // Stay-open path: stdin has no length limit, so just reuse writeExifDataBatch.
-    if (_stayOpenProc != null && !_isDisposed) {
-      return writeExifDataBatch(batch);
-    }
-
-    // One-shot fallback: write args to a temp argfile to dodge MAX_PATH / argv limits.
-    final StringBuffer buf = StringBuffer();
-    commonWriteArgs().forEach(buf.writeln);
-    for (final fileAndTags in batch) {
-      final file = fileAndTags.key;
-      final tags = fileAndTags.value;
-      if (tags.isEmpty) continue;
-      for (final e in tags.entries) {
-        buf.writeln('-${e.key}=${e.value}');
-      }
-      buf.writeln(file.path);
-    }
-
-    final tmp = await File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}exif_args_${DateTime.now().microsecondsSinceEpoch}.txt',
-    ).create();
-    await tmp.writeAsString(buf.toString());
-
-    try {
-      final output = await executeExifToolCommand([
-        '-@',
-        tmp.path,
-      ], timeout: _batchWriteTimeout);
-      if (output.contains('error') ||
-          output.contains('Error') ||
-          output.contains("weren't updated due to errors")) {
-        throw Exception(
-          '[ExifToolService] ExifTool batch-mode failed to write metadata (using argfile): $output',
-        );
-      }
-    } finally {
-      try {
-        await tmp.delete();
-      } catch (_) {}
-    }
-  }
+  ) async => writeExifDataBatch(batch);
 
   /// Copy metadata from [source] to [target] using ExifTool's `-TagsFromFile`.
   ///
