@@ -78,9 +78,9 @@ class WriteExifProcessingService with LoggerMixin {
 
     void addUtcOffsetTags(final Map<String, dynamic> tags) {
       // EXIF 2.31 time zone offset tags
-      tags['OffsetTime'] = '"+00:00"';
-      tags['OffsetTimeOriginal'] = '"+00:00"';
-      tags['OffsetTimeDigitized'] = '"+00:00"';
+      tags['OffsetTime'] = '+00:00';
+      tags['OffsetTimeOriginal'] = '+00:00';
+      tags['OffsetTimeDigitized'] = '+00:00';
     }
 
     String formatXmpDateTime(final DateTime dt, {required final bool isUtc}) {
@@ -622,9 +622,9 @@ class WriteExifProcessingService with LoggerMixin {
                         ? effectiveDate.toUtc()
                         : effectiveDate;
                     final dt = formatExifClock(writeDate);
-                    tagsToWrite['DateTimeOriginal'] = '"$dt"';
-                    tagsToWrite['DateTimeDigitized'] = '"$dt"';
-                    tagsToWrite['DateTime'] = '"$dt"';
+                    tagsToWrite['DateTimeOriginal'] = dt;
+                    tagsToWrite['DateTimeDigitized'] = dt;
+                    tagsToWrite['DateTime'] = dt;
                     if (treatUtc) addUtcOffsetTags(tagsToWrite);
                     tagsToWrite['GPSLatitude'] = coords
                         .toDD()
@@ -754,9 +754,9 @@ class WriteExifProcessingService with LoggerMixin {
                 } else {
                   if (exifToolAvailable) {
                     final dt = formatExifClock(writeDate);
-                    tagsToWrite['DateTimeOriginal'] = '"$dt"';
-                    tagsToWrite['DateTimeDigitized'] = '"$dt"';
-                    tagsToWrite['DateTime'] = '"$dt"';
+                    tagsToWrite['DateTimeOriginal'] = dt;
+                    tagsToWrite['DateTimeDigitized'] = dt;
+                    tagsToWrite['DateTime'] = dt;
                     if (treatUtc) addUtcOffsetTags(tagsToWrite);
                     WriteExifAuxiliaryService.markFallbackDateTried(file);
                   } else {
@@ -770,22 +770,22 @@ class WriteExifProcessingService with LoggerMixin {
               if (exifToolAvailable) {
                 if (isPng || forceXmpJpeg) {
                   final dt = formatXmpDateTime(writeDate, isUtc: treatUtc);
-                  tagsToWrite['XMP:CreateDate'] = '"$dt"';
-                  tagsToWrite['XMP:DateTimeOriginal'] = '"$dt"';
-                  tagsToWrite['XMP:ModifyDate'] = '"$dt"';
+                  tagsToWrite['XMP:CreateDate'] = dt;
+                  tagsToWrite['XMP:DateTimeOriginal'] = dt;
+                  tagsToWrite['XMP:ModifyDate'] = dt;
                 } else {
                   final dt = formatExifClock(writeDate);
-                  tagsToWrite['DateTimeOriginal'] = '"$dt"';
-                  tagsToWrite['DateTimeDigitized'] = '"$dt"';
-                  tagsToWrite['DateTime'] = '"$dt"';
+                  tagsToWrite['DateTimeOriginal'] = dt;
+                  tagsToWrite['DateTimeDigitized'] = dt;
+                  tagsToWrite['DateTime'] = dt;
                   if (treatUtc) addUtcOffsetTags(tagsToWrite);
                   // Also write XMP date tags for videos to overwrite any
                   // pre-existing XMP values and keep all tag groups consistent.
                   if (isVideo) {
                     final xmpDt = formatXmpDateTime(writeDate, isUtc: treatUtc);
-                    tagsToWrite['XMP:DateTimeOriginal'] = '"$xmpDt"';
-                    tagsToWrite['XMP:DateTimeDigitized'] = '"$xmpDt"';
-                    tagsToWrite['XMP:ModifyDate'] = '"$xmpDt"';
+                    tagsToWrite['XMP:DateTimeOriginal'] = xmpDt;
+                    tagsToWrite['XMP:DateTimeDigitized'] = xmpDt;
+                    tagsToWrite['XMP:ModifyDate'] = xmpDt;
                   }
                 }
               }

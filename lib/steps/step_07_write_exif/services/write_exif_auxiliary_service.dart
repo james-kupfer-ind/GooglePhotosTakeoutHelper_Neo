@@ -875,6 +875,100 @@ class WriteExifAuxiliaryService with LoggerMixin {
     return data;
   }
 
+  /// Seeds standard companion EXIF tags that real-world readers expect to
+  /// accompany a populated ExifIFD/GPS IFD, but that this writer never used
+  /// to populate: `ExifVersion`, `ComponentsConfiguration`, `ColorSpace`,
+  /// `ExifImageWidth`/`ExifImageLength` in the ExifIFD, `YCbCrPositioning`
+  /// in IFD0, and `GPSVersionID` in the GPS IFD (only when [includeGps]).
+  ///
+  /// Only sets a tag when it isn't already present, so a source file's real
+  /// values are never clobbered. [sourceBytes] (the original file content)
+  /// is used, best-effort, to derive pixel dimensions for
+  /// `ExifImageWidth`/`ExifImageLength` when missing.
+  void _seedStandardTags(
+    final ExifData data, {
+    required final bool includeGps,
+    final Uint8List? sourceBytes,
+  }) {
+    if (data.exifIfd['ExifVersion'] == null) {
+      // ASCII "0231" as raw bytes (EXIF 2.31), the undefined-type encoding
+      // ExifTool itself uses for this tag.
+      data.exifIfd['ExifVersion'] = <int>[0x30, 0x32, 0x33, 0x31];
+    }
+    if (data.exifIfd['ComponentsConfiguration'] == null) {
+      // Standard YCbCr component ordering.
+      data.exifIfd['ComponentsConfiguration'] = <int>[1, 2, 3, 0];
+    }
+    if (data.exifIfd['ColorSpace'] == null) {
+      data.exifIfd['ColorSpace'] = 1; // sRGB
+    }
+    if ((data.exifIfd['ExifImageWidth'] == null ||
+            data.exifIfd['ExifImageLength'] == null) &&
+        sourceBytes != null) {
+      try {
+        final decoded = decodeJpg(sourceBytes);
+        if (decoded != null) {
+          data.exifIfd['ExifImageWidth'] ??= decoded.width;
+          data.exifIfd['ExifImageLength'] ??= decoded.height;
+        }
+      } catch (_) {
+        // Best-effort only — don't fail the write over missing dimensions.
+      }
+    }
+    if (data.imageIfd['YCbCrPositioning'] == null) {
+      data.imageIfd['YCbCrPositioning'] = 1; // centered
+    }
+    if (includeGps && data.gpsIfd.data[0x0000] == null) {
+      // GPSVersionID isn't in `exifImageTags`, so the string-keyed setter
+      // silently no-ops for it (same reason GPS lat/long are written via
+      // raw IfdValue* below) — write the raw byte value directly.
+      data.gpsIfd.data[0x0000] = IfdByteValue.list(
+        Uint8List.fromList(<int>[2, 3, 0, 0]),
+      );
+    }
+  }
+
+  /// Runs `exiftool -validate` against [bytes] (written to a temp file) and
+  /// returns `false` if any structural warning is reported — e.g. the
+  /// `DateTimeOriginal overlaps IFD` defect caused by a missing next-IFD
+  /// trailer for sub-IFDs in the vendored `image` package's serializer
+  /// (external dependency; not fixable in this repo).
+  ///
+  /// Returns `true` (treat as valid) when ExifTool is unavailable, or when
+  /// the validation call itself fails for an unrelated reason — this must
+  /// never be a source of new failures for the common case.
+  Future<bool> _validateWrittenJpeg(final Uint8List bytes) async {
+    final ExifToolService? exifTool = _exifTool;
+    if (exifTool == null) return true;
+
+    Directory? tempDir;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('gpth_exif_validate_');
+      final File tempFile = File(
+        '${tempDir.path}${Platform.pathSeparator}validate.jpg',
+      );
+      await tempFile.writeAsBytes(bytes);
+
+      final String output = await exifTool.executeExifToolCommand(<String>[
+        '-validate',
+        '-warning',
+        '-a',
+        tempFile.path,
+      ], timeout: const Duration(seconds: 30));
+      return output.trim().isEmpty;
+    } catch (_) {
+      return true;
+    } finally {
+      if (tempDir != null) {
+        try {
+          await tempDir.delete(recursive: true);
+        } catch (_) {
+          // Best-effort cleanup only.
+        }
+      }
+    }
+  }
+
   /// Build an EXIF rational triplet (deg/min/sec) for GPSLatitude/GPSLongitude.
   ///
   /// Important: `IfdDirectory.operator[]=` in `package:image` only knows about
@@ -921,11 +1015,22 @@ class WriteExifAuxiliaryService with LoggerMixin {
         data.exifIfd['OffsetTimeOriginal'] = '+00:00';
         data.exifIfd['OffsetTimeDigitized'] = '+00:00';
       }
+      _seedStandardTags(data, includeGps: false, sourceBytes: orig);
 
       final Uint8List? out = injectJpgExif(orig, data);
       if (out == null) {
         nativeDateFail++;
         nativeDateDur += sw.elapsed;
+        return false;
+      }
+
+      if (!await _validateWrittenJpeg(out)) {
+        nativeDateFail++;
+        nativeDateDur += sw.elapsed;
+        logWarning(
+          '[Step 7/8] [WRITE-EXIF] Native JPEG DateTime write for ${file.path} '
+          'failed structural validation; falling back to ExifTool.',
+        );
         return false;
       }
 
@@ -982,11 +1087,22 @@ class WriteExifAuxiliaryService with LoggerMixin {
           coords.longSeconds,
         ),
       );
+      _seedStandardTags(data, includeGps: true, sourceBytes: orig);
 
       final Uint8List? out = injectJpgExif(orig, data);
       if (out == null) {
         nativeGpsFail++;
         nativeGpsDur += sw.elapsed;
+        return false;
+      }
+
+      if (!await _validateWrittenJpeg(out)) {
+        nativeGpsFail++;
+        nativeGpsDur += sw.elapsed;
+        logWarning(
+          '[Step 7/8] [WRITE-EXIF] Native JPEG GPS write for ${file.path} '
+          'failed structural validation; falling back to ExifTool.',
+        );
         return false;
       }
 
@@ -1052,11 +1168,22 @@ class WriteExifAuxiliaryService with LoggerMixin {
           coords.longSeconds,
         ),
       );
+      _seedStandardTags(data, includeGps: true, sourceBytes: orig);
 
       final Uint8List? out = injectJpgExif(orig, data);
       if (out == null) {
         nativeCombinedFail++;
         nativeCombinedDur += sw.elapsed;
+        return false;
+      }
+
+      if (!await _validateWrittenJpeg(out)) {
+        nativeCombinedFail++;
+        nativeCombinedDur += sw.elapsed;
+        logWarning(
+          '[Step 7/8] [WRITE-EXIF] Native JPEG combined write for ${file.path} '
+          'failed structural validation; falling back to ExifTool.',
+        );
         return false;
       }
 
